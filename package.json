@@ -1,0 +1,56 @@
+{
+  "name": "@formlesselephant/pi-math",
+  "version": "0.5.14-fork.1",
+  "description": "Render LaTeX as terminal images in Pi's TUI.",
+  "author": "Fadouse",
+  "homepage": "https://github.com/formlesselephant/pi-math#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/formlesselephant/pi-math.git"
+  },
+  "bugs": {
+    "url": "https://github.com/formlesselephant/pi-math/issues"
+  },
+  "type": "module",
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src/*.ts",
+    "docs/images/*.png",
+    "docs/*.md",
+    "README.md",
+    "SOURCE.md",
+    "LICENSE"
+  ],
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
+  },
+  "dependencies": {
+    "@resvg/resvg-js": "^2.6.2",
+    "mathjax-full": "^3.2.2",
+    "micromark": "4.0.3",
+    "micromark-extension-gfm": "3.0.0"
+  },
+  "keywords": [
+    "pi-package",
+    "pi",
+    "latex",
+    "math",
+    "mathjax",
+    "terminal-image",
+    "kitty",
+    "svg"
+  ],
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "license": "MIT"
+}
