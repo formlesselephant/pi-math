@@ -1,3 +1,4 @@
+import { isEscaped, skipTexVerb } from "./tex-scan.js";
 import {
   createSvgMathRenderer,
   type FormulaRaster,
@@ -20,12 +21,6 @@ export interface TerminalMathRenderer {
   readonly cacheSize: number;
   readonly cacheBytes: number;
   readonly lastFailure: FormulaRenderFailure | undefined;
-}
-
-function isEscaped(text: string, index: number): boolean {
-  let backslashes = 0;
-  for (let cursor = index - 1; cursor >= 0 && text[cursor] === "\\"; cursor--) backslashes++;
-  return backslashes % 2 === 1;
 }
 
 function findMatchingBrace(text: string, opening: number): number {
@@ -79,13 +74,48 @@ function unwrapOuterEnvironment(input: string): string | undefined {
   if (!opening || !STRIPPABLE_ENVIRONMENTS.has(opening[1]!)) return undefined;
   const closing = `\\end{${opening[1]!}}`;
   if (!input.endsWith(closing)) return undefined;
-  return input.slice(opening[0].length, -closing.length);
+  const stack = [opening[1]!];
+  let index = opening[0].length;
+  while (index < input.length) {
+    if (input[index] === "%" && !isEscaped(input, index)) {
+      const lineEnd = input.indexOf("\n", index + 1);
+      if (lineEnd < 0) return undefined;
+      index = lineEnd + 1;
+      continue;
+    }
+    if (input[index] !== "\\" || isEscaped(input, index)) {
+      index++;
+      continue;
+    }
+    const verbEnd = skipTexVerb(input, index);
+    if (verbEnd !== undefined) {
+      index = verbEnd;
+      continue;
+    }
+    const token = /^\\(begin|end)\{([^{}]+)\}/.exec(input.slice(index));
+    if (!token) {
+      index++;
+      continue;
+    }
+    const [, kind, name] = token;
+    if (kind === "begin") stack.push(name!);
+    else if (stack.at(-1) === name) {
+      stack.pop();
+      if (stack.length === 0) {
+        return index + token[0].length === input.length
+          ? input.slice(opening[0].length, index)
+          : undefined;
+      }
+    }
+    index += token[0].length;
+  }
+  return undefined;
 }
 
 function normalizeLatex(input: string): string {
   let latex = replaceBracedCommand(input.trim(), "label", () => "");
   latex = replaceBracedCommand(latex, "tag", (body, starred) =>
-    starred ? `\\qquad\\mathrm{${body}}` : `\\qquad\\mathrm{(${body})}`,
+    starred ? `\\qquad\\text{${body}}` : `\\qquad\\text{(${body})}`,
   )
     .replace(/\\(?:notag|nonumber)\b/g, "")
     .trim();

@@ -23,6 +23,7 @@ type MarkdownInternals = {
   paddingX?: number;
   defaultTextStyle?: DefaultTextStyle;
   options?: MarkdownOptions;
+  cachedLines?: readonly string[];
 };
 
 type MarkdownRender = typeof Markdown.prototype.render;
@@ -31,6 +32,7 @@ interface CachedTransform {
   source: string;
   layoutKey: string;
   transformed: string;
+  fenceLanguage: string;
   placements: FormulaImagePlacement[];
   context: MarkdownContext;
   skipped: Pick<MathLayoutDiagnostics,"tableSkipped"|"widthSkipped"|"rasterFailures">;
@@ -69,6 +71,32 @@ export interface MathPatchController {
    */
   rearm(): void;
   uninstall(): void;
+}
+
+interface CachedRender {
+  source: string;
+  width: number;
+  layoutKey: string;
+  enabled: boolean;
+  isTransientReasoning: boolean;
+  delegate: MarkdownRender;
+  delegateCachedLines: readonly string[];
+  rows: readonly string[];
+  layout: MathLayoutDiagnostics;
+}
+
+function normalizedPaddingX(markdown: MarkdownInternals): number {
+  return typeof markdown.paddingX === "number" && Number.isFinite(markdown.paddingX)
+    ? Math.max(0, markdown.paddingX)
+    : 0;
+}
+
+function chooseFenceLanguage(source: string): string {
+  if (!source.includes(GENERATED_MATH_LANGUAGE)) return GENERATED_MATH_LANGUAGE;
+  for (let suffix = 1; ; suffix++) {
+    const candidate = `${GENERATED_MATH_LANGUAGE}-${suffix}`;
+    if (!source.includes(candidate)) return candidate;
+  }
 }
 
 function formulaColor(markdown: MarkdownInternals): string {
@@ -131,6 +159,7 @@ export function installMarkdownMathPatch(renderer: TerminalMathRenderer): MathPa
   let enabled = true;
   let installed = true;
   let transformCache = new WeakMap<Markdown, CachedTransform>();
+  let renderCache = new WeakMap<Markdown, CachedRender>();
   let transformLineages: TransformLineage[] = [];
   let lineageUsage = 0;
   // A new append can close a fence or resolve an earlier link definition, so
@@ -152,15 +181,12 @@ export function installMarkdownMathPatch(renderer: TerminalMathRenderer): MathPa
       !protocol ||
       typeof source !== "string" ||
       isTransientReasoning ||
-      !containsPotentialMath(source) || source.includes(GENERATED_MATH_LANGUAGE)
+      !containsPotentialMath(source)
     ) {
       return delegate.call(this, width);
     }
 
-    const paddingX =
-      typeof markdown.paddingX === "number" && Number.isFinite(markdown.paddingX)
-        ? Math.max(0, markdown.paddingX)
-        : 0;
+    const paddingX = normalizedPaddingX(markdown);
     const color = formulaColor(markdown);
     const cells = getCellDimensions();
     const contentWidth = Math.max(1, width - paddingX * 2);
@@ -168,14 +194,16 @@ export function installMarkdownMathPatch(renderer: TerminalMathRenderer): MathPa
     const maxBlockRows = Math.max(1, Math.floor(MAX_RASTER_HEIGHT_PX / cells.heightPx));
 
     let transformed: string;
+    let fenceLanguage: string;
     let placements: FormulaImagePlacement[];
     let parsed: MarkdownContext;
     const cached = transformCache.get(this);
     if (cached?.source === source && cached.layoutKey === layoutKey) {
-      ({ transformed, placements, context:parsed } = cached);
+      ({ transformed, fenceLanguage, placements, context:parsed } = cached);
       Object.assign(status,cached.skipped);
     } else {
       placements = [];
+      fenceLanguage = chooseFenceLanguage(source);
       const lineage = matchingLineage(transformLineages, source, layoutKey);
       const imageIds = new Map<string, number>();
       const occupied = new Set(source.match(/[\ue000-\uf8ff]/gu));
@@ -224,7 +252,7 @@ export function installMarkdownMathPatch(renderer: TerminalMathRenderer): MathPa
           inline,
         });
         return marker;
-      }, parsed);
+      }, parsed, fenceLanguage);
       if (imageIds.size > 0) {
         const nextUsage = ++lineageUsage;
         if (lineage) {
@@ -240,7 +268,7 @@ export function installMarkdownMathPatch(renderer: TerminalMathRenderer): MathPa
         }
       }
       const {tableSkipped,widthSkipped,rasterFailures} = status;
-      transformCache.set(this, { source, layoutKey, transformed, placements, context:parsed,
+      transformCache.set(this, { source, layoutKey, transformed, fenceLanguage, placements, context:parsed,
         skipped:{tableSkipped,widthSkipped,rasterFailures} });
     }
 
@@ -252,7 +280,7 @@ export function installMarkdownMathPatch(renderer: TerminalMathRenderer): MathPa
       status.attempts++;
       markdown.text = text;
       try {
-        return insertFormulaImages(delegate.call(this,width),registered,{renderWidth:width,paddingX});
+        return insertFormulaImages(delegate.call(this,width),registered,{renderWidth:width,paddingX,fenceLanguage});
       } finally {
         markdown.text = source;
       }
@@ -281,7 +309,7 @@ export function installMarkdownMathPatch(renderer: TerminalMathRenderer): MathPa
     const remaining = placements.filter(p=>!failed.has(p));
     if (!remaining.length) { status.fallback="all-excluded"; return native(); }
     const byOffset = new Map(remaining.map(p=>[p.sourceStart,p.marker]));
-    const retryText = expandMathInMarkdown(source,(_tex,_display,span)=>byOffset.get(span.start),parsed);
+    const retryText = expandMathInMarkdown(source,(_tex,_display,span)=>byOffset.get(span.start),parsed,fenceLanguage);
     const second = layout(retryText,remaining);
     const excludedChars = [...failed].map(p=>p.marker[0]!);
     if (!second || second.retry || !trustedFootprints(second.rows,remaining) ||
@@ -306,14 +334,59 @@ export function installMarkdownMathPatch(renderer: TerminalMathRenderer): MathPa
       const markdown = this as unknown as MarkdownInternals;
       const source = markdown.text;
       const options = markdown.options;
+      const isTransientReasoning = markdown.defaultTextStyle?.italic === true;
+      const protocol = getCapabilities().images;
+      if (!enabled || !protocol || isTransientReasoning) {
+        try {
+          return delegate.call(this, width);
+        } finally {
+          rendering.delete(this);
+        }
+      }
+      const paddingX = normalizedPaddingX(markdown);
+      const color = formulaColor(markdown);
+      const cells = getCellDimensions();
+      const layoutKey = `${width}:${paddingX}:${color}:${protocol}:${cells.widthPx}:${cells.heightPx}`;
+      const cachedRender = renderCache.get(this);
+      if (
+        cachedRender &&
+        cachedRender.source === source &&
+        cachedRender.width === width &&
+        cachedRender.layoutKey === layoutKey &&
+        cachedRender.enabled === enabled &&
+        cachedRender.isTransientReasoning === isTransientReasoning &&
+        cachedRender.delegate === delegate &&
+        markdown.cachedLines !== undefined &&
+        markdown.cachedLines === cachedRender.delegateCachedLines
+      ) {
+        lastLayout = cachedRender.layout;
+        rendering.delete(this);
+        return cachedRender.rows;
+      }
+      let didTransform = false;
       try {
-        if (enabled && getCapabilities().images &&
-            markdown.defaultTextStyle?.italic !== true && options?.transform) {
-          const contentWidth = Math.max(1, width - (markdown.paddingX ?? 0) * 2);
-          markdown.text = options.transform(source, contentWidth);
+        if (options?.transform) {
+          const contentWidth = Math.max(1, width - paddingX * 2);
+          const nextText = options.transform(source, contentWidth);
+          didTransform = nextText !== source;
+          markdown.text = nextText;
           markdown.options = { ...options, transform: undefined };
         }
-        return renderMath.call(this, width, delegate);
+        const rows = renderMath.call(this, width, delegate);
+        if ((didTransform || (lastLayout && lastLayout.attempts > 0)) && markdown.cachedLines !== undefined) {
+          renderCache.set(this, {
+            source,
+            width,
+            layoutKey,
+            enabled,
+            isTransientReasoning,
+            delegate,
+            delegateCachedLines: markdown.cachedLines,
+            rows,
+            layout: lastLayout ?? { tableSkipped: 0, widthSkipped: 0, rasterFailures: 0, attempts: 0, excluded: 0 },
+          });
+        }
+        return rows;
       } finally {
         markdown.text = source;
         markdown.options = options;
@@ -330,9 +403,11 @@ export function installMarkdownMathPatch(renderer: TerminalMathRenderer): MathPa
     isEnabled: () => enabled,
     setEnabled(value: boolean) {
       enabled = value;
+      renderCache = new WeakMap();
     },
     clearTransformCache() {
       transformCache = new WeakMap();
+      renderCache = new WeakMap();
       transformLineages = [];
       lineageUsage = 0;
       lastContext = undefined;
@@ -345,6 +420,7 @@ export function installMarkdownMathPatch(renderer: TerminalMathRenderer): MathPa
     uninstall() {
       enabled = false;
       transformCache = new WeakMap();
+      renderCache = new WeakMap();
       transformLineages = [];
       lineageUsage = 0;
       lastContext = undefined;

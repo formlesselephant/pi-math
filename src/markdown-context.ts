@@ -71,8 +71,10 @@ export function markdownContext(source: string): MarkdownContext {
     if (type === "htmlText") {
       // micromark locates the entire tag including quoted attributes. Pair only
       // recognized code/pre tags; an ambiguous/unclosed tag protects the tail.
-      const tag = /^<(\/?)(code|pre)(?=[\s/>])/i.exec(source.slice(start,end));
+      const rawTag = source.slice(start,end);
+      const tag = /^<(\/?)(code|pre)(?=[\s/>])/i.exec(rawTag);
       if (!tag) continue;
+      if (!tag[1] && /\/\s*>$/.test(rawTag)) continue;
       const name = tag[2]!.toLowerCase();
       if (!tag[1]) htmlCode.push({tag:name,start});
       else if (htmlCode.at(-1)?.tag === name) rawProtected.push({start:htmlCode.pop()!.start,end});

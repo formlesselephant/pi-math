@@ -1,4 +1,5 @@
 import { markdownContext, type MarkdownContext } from "./markdown-context.js";
+import { isEscaped, skipTexVerb } from "./tex-scan.js";
 
 export const GENERATED_MATH_LANGUAGE = "pi-math-4f9c";
 export interface MathSpanContext {
@@ -11,22 +12,6 @@ export type MathReplacementRender = (latex: string, display: boolean, context: M
 
 const BLOCK_ENVIRONMENT_PATTERN =
   /^\\begin\{(equation\*?|displaymath|math|align\*?|alignat\*?|flalign\*?|gather\*?|multline\*?|split|aligned|alignedat|gathered|array|matrix|pmatrix|bmatrix|Bmatrix|vmatrix|Vmatrix|cases|CD)\}/;
-
-function isEscaped(text: string, index: number): boolean {
-  let backslashes = 0;
-  for (let i = index - 1; i >= 0 && text[i] === "\\"; i--) backslashes++;
-  return backslashes % 2 === 1;
-}
-
-function skipTexVerb(text: string, index: number): number | undefined {
-  if (!text.startsWith("\\verb", index) || /[A-Za-z]/.test(text[index + 5] ?? "")) return undefined;
-  let cursor = index + 5;
-  if (text[cursor] === "*") cursor++;
-  const delimiter = text[cursor];
-  if (!delimiter || /[A-Za-z0-9\s]/u.test(delimiter)) return undefined;
-  const closing = text.indexOf(delimiter, cursor + 1);
-  return closing < 0 ? text.length : closing + 1;
-}
 
 function findUnescapedSequence(text: string, sequence: string, from: number): number {
   let index = from;
@@ -99,7 +84,10 @@ export function containsPotentialMath(markdown: string): boolean {
 
 /** TeX owns delimiters and comments. Markdown only supplies exclusions and structural prefixes. */
 export function expandMathInMarkdown(
-  source: string, render: MathReplacementRender, provided?: MarkdownContext,
+  source: string,
+  render: MathReplacementRender,
+  provided?: MarkdownContext,
+  fenceLanguage = GENERATED_MATH_LANGUAGE,
 ): string {
   if (!containsPotentialMath(source) || /\r(?!\n)/.test(source)) return source;
   const md = provided ?? markdownContext(source);
@@ -127,7 +115,7 @@ export function expandMathInMarkdown(
     else {
       // Pi's public Markdown renderer lays out this fence inside the original
       // container. Image placement verifies and removes all three fence rows.
-      chunks.push(`\`\`\`\`${GENERATED_MATH_LANGUAGE}${eol}${prefix}${marker}${eol}${prefix}\`\`\`\``);
+      chunks.push(`\`\`\`\`${fenceLanguage}${eol}${prefix}${marker}${eol}${prefix}\`\`\`\``);
     }
     copied = end;
   };

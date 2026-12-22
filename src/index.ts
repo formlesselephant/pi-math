@@ -31,12 +31,16 @@ export default function piMathExtension(pi: ExtensionAPI): void {
     import("./config.js"),
     import("./markdown-patch.js"),
     import("@earendil-works/pi-tui"),
-  ]).then(async ([renderer, config, markdown, tui]) => ({
-    renderer: await renderer.createTerminalMathRenderer(config.loadSvgMathRendererOptions()),
-    installMarkdownMathPatch: markdown.installMarkdownMathPatch,
-    getCapabilities: tui.getCapabilities,
-  })).catch((error: unknown) => {
+  ]).then(async ([renderer, config, markdown, tui]) => {
+    loadFailure = undefined;
+    return {
+      renderer: await renderer.createTerminalMathRenderer(config.loadSvgMathRendererOptions()),
+      installMarkdownMathPatch: markdown.installMarkdownMathPatch,
+      getCapabilities: tui.getCapabilities,
+    };
+  }).catch((error: unknown) => {
     loadFailure = errorMessage(error);
+    loading = undefined;
     return undefined;
   });
 

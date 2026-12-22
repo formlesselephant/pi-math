@@ -19,6 +19,7 @@ export interface FormulaImagePlacement {
 export interface FormulaImageArea {
   renderWidth: number;
   paddingX: number;
+  fenceLanguage?: string;
 }
 
 function renderNativeImage(placement: FormulaImagePlacement) {
@@ -197,11 +198,12 @@ export function insertFormulaImages(
   const blocks = new Map<number, { rows: string[]; continuation: string; opening?: string; end: number }>();
   const blockEnds = new Map<number, string>();
   const consumed = new Set<number>();
+  const fenceLanguage = area.fenceLanguage ?? GENERATED_MATH_LANGUAGE;
   for (const [i,entries] of byLine) {
     const block = entries.find(({placement})=>!placement.inline);
     if (!block) continue;
     if (entries.length !== 1 || i === 0 || i+1 >= lines.length || byLine.has(i-1) || byLine.has(i+1)) return undefined;
-    const open = removeFence(lines[i-1]!,fence+GENERATED_MATH_LANGUAGE);
+    const open = removeFence(lines[i-1]!,fence+fenceLanguage);
     const close = removeFence(lines[i+1]!,fence);
     if (open===undefined || close===undefined || !/^[ │]*$/.test(plain(close))) return undefined;
     const openPrefix=plain(open), closePrefix=plain(close);
@@ -262,7 +264,7 @@ export function insertFormulaImages(
   }
   const blockGuards = new Set(placements.flatMap(p=>p.blockGuard ? [p.blockGuard] : []));
   for (const line of output) {
-    if (line.includes(GENERATED_MATH_LANGUAGE)) return undefined;
+    if (line.includes(fenceLanguage)) return undefined;
     // Matching one intact marker is not enough: a second copy may have lost
     // its suffix. Inspect both raw control payloads and text split by styling.
     const visible = blockGuards.size ? plain(line) : line;
